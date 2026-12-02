@@ -248,13 +248,13 @@ def daily_broadcast(state):
     print(f"Рассылка завершена. Подписчиков: {len(state['subscribers'])}")
 
 
+
 if __name__ == "__main__":
     state = load_state()
 
     process_updates(state)
 
-    # Ежедневная рассылка только при плановом запуске
     if os.environ.get("BOT_MODE") == "daily":
-    daily_broadcast(state)
+        daily_broadcast(state)
 
     print("Работа бота завершена.")
