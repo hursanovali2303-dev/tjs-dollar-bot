@@ -3,12 +3,43 @@ import os
 import json
 import re
 import urllib.request
-import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-NBT_URL = "https://www.nbt.tj/ru/kurs/export_xml.php?export=xmlout"
+NBT_URL = "https://www.nbt.tj/ru/kurs/kurs.php"
+
+
+class RateParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.current_row = None
+        self.current_cell = None
+        self.all_text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.current_row = []
+        elif tag in ("td", "th") and self.current_row is not None:
+            self.current_cell = []
+
+    def handle_data(self, data):
+        text = data.strip()
+        if text:
+            self.all_text.append(text)
+            if self.current_cell is not None:
+                self.current_cell.append(text)
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self.current_cell is not None:
+            self.current_row.append(" ".join(self.current_cell))
+            self.current_cell = None
+
+        elif tag == "tr" and self.current_row is not None:
+            self.rows.append(self.current_row)
+            self.current_row = None
 
 
 def get_rate():
@@ -18,37 +49,33 @@ def get_rate():
     )
 
     with urllib.request.urlopen(request, timeout=30) as response:
-        xml_data = response.read()
+        html = response.read().decode("utf-8", errors="replace")
 
-    root = ET.fromstring(xml_data)
+    parser = RateParser()
+    parser.feed(html)
 
-    values = [
-        item.strip()
-        for item in root.itertext()
-        if item.strip()
-    ]
+    rate = None
 
-    try:
-        index = values.index("USD")
-    except ValueError:
-        raise RuntimeError("USD отсутствует в данных НБТ")
+    for row in parser.rows:
+        if "840" in row and any("Доллар США" in x for x in row):
+            try:
+                rate = float(row[-1].replace(",", "."))
+                break
+            except ValueError:
+                continue
 
-    numbers = []
+    if rate is None:
+        raise RuntimeError("Не удалось найти USD на сайте НБТ")
 
-    for item in values[index + 1:]:
-        cleaned = item.replace(",", ".")
-        if re.fullmatch(r"\d+(?:\.\d+)?", cleaned):
-            numbers.append(float(cleaned))
-        if len(numbers) == 2:
-            break
+    page_text = " ".join(parser.all_text)
 
-    if len(numbers) < 2:
-        raise RuntimeError("Не удалось прочитать курс USD")
+    match = re.search(
+        r"установил на\s+(\d{2}\.\d{2}\.\d{4})",
+        page_text,
+        re.IGNORECASE
+    )
 
-    nominal = numbers[0]
-    rate = numbers[1] / nominal
-
-    date = root.attrib.get("Date", "Последняя опубликованная дата")
+    date = match.group(1) if match else "Последняя публикация"
 
     return (
         "💵 КУРС ДОЛЛАРА США\n\n"
