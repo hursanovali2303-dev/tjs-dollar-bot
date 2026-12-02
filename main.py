@@ -8,7 +8,7 @@ from datetime import datetime
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-NBT_URL = "https://nbt.tj/ru/kurs/rate_export.php?period=week&currency=840"
+NBT_URL = "https://nbt.tj/ru/kurs/rate_export.php?period=week"
 
 def get_rate():
     request = urllib.request.Request(
