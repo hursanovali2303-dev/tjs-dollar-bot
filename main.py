@@ -1,14 +1,15 @@
 
-import json
 import os
+import json
+import re
 import urllib.request
-import urllib.parse
-from datetime import datetime
+import xml.etree.ElementTree as ET
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-NBT_URL = "https://nbt.tj/ru/kurs/rate_export.php?period=week"
+NBT_URL = "https://www.nbt.tj/ru/kurs/export_xml.php?export=xmlout"
+
 
 def get_rate():
     request = urllib.request.Request(
@@ -16,80 +17,68 @@ def get_rate():
         headers={"User-Agent": "Mozilla/5.0"}
     )
 
-    with urllib.request.urlopen(request, timeout=20) as response:
-        result = json.loads(response.read().decode("utf-8"))
+    with urllib.request.urlopen(request, timeout=30) as response:
+        xml_data = response.read()
 
-    if not result.get("success"):
-        raise RuntimeError("NBT не вернул успешный ответ")
+    root = ET.fromstring(xml_data)
 
-    records = result.get("data", [])
-
-    if isinstance(records, dict):
-        records = [records]
-
-    records = [
-        item for item in records
-        if str(item.get("Code")) == "840"
+    values = [
+        item.strip()
+        for item in root.itertext()
+        if item.strip()
     ]
 
-    if not records:
-        raise RuntimeError("Курс USD не найден")
+    try:
+        index = values.index("USD")
+    except ValueError:
+        raise RuntimeError("USD отсутствует в данных НБТ")
 
-    def parse_date(item):
-        value = item.get("Date", "")
-        for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
-            try:
-                return datetime.strptime(value, fmt)
-            except ValueError:
-                pass
-        return datetime.min
+    numbers = []
 
-    records.sort(key=parse_date, reverse=True)
+    for item in values[index + 1:]:
+        cleaned = item.replace(",", ".")
+        if re.fullmatch(r"\d+(?:\.\d+)?", cleaned):
+            numbers.append(float(cleaned))
+        if len(numbers) == 2:
+            break
 
-    latest = records[0]
-    rate = float(latest["Rate"]) / float(latest.get("Nominal", 1))
+    if len(numbers) < 2:
+        raise RuntimeError("Не удалось прочитать курс USD")
 
-    message = (
+    nominal = numbers[0]
+    rate = numbers[1] / nominal
+
+    date = root.attrib.get("Date", "Последняя опубликованная дата")
+
+    return (
         "💵 КУРС ДОЛЛАРА США\n\n"
         f"🇺🇸 1 USD = {rate:.4f} TJS\n\n"
-        f"📅 Дата курса: {latest['Date']}\n"
+        f"📅 Дата курса: {date}\n"
         "🏦 Источник: Национальный банк Таджикистана"
     )
-
-    if len(records) > 1:
-        previous = float(records[1]["Rate"]) / float(
-            records[1].get("Nominal", 1)
-        )
-        difference = rate - previous
-
-        if difference > 0:
-            change = f"📈 Изменение: +{difference:.4f} TJS"
-        elif difference < 0:
-            change = f"📉 Изменение: {difference:.4f} TJS"
-        else:
-            change = "➖ Изменений нет"
-
-        message += f"\n{change}"
-
-    return message
 
 
 def send_message(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
-    data = urllib.parse.urlencode({
+    data = json.dumps({
         "chat_id": CHAT_ID,
         "text": message
-    }).encode()
+    }).encode("utf-8")
 
-    request = urllib.request.Request(url, data=data)
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"}
+    )
 
-    with urllib.request.urlopen(request, timeout=20) as response:
-        result = json.loads(response.read().decode())
+    with urllib.request.urlopen(request, timeout=30) as response:
+        result = json.loads(response.read().decode("utf-8"))
 
     if not result.get("ok"):
-        raise RuntimeError("Telegram не принял сообщение")
+        raise RuntimeError("Ошибка отправки Telegram")
 
 
 if __name__ == "__main__":
-    send_message(get_rate())
+    message = get_rate()
+    send_message(message)
