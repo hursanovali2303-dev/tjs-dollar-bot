@@ -254,7 +254,7 @@ if __name__ == "__main__":
     process_updates(state)
 
     # Ежедневная рассылка только при плановом запуске
-    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        daily_broadcast(state)
+    if os.environ.get("BOT_MODE") == "daily":
+    daily_broadcast(state)
 
     print("Работа бота завершена.")
